@@ -1,0 +1,186 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../app/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  ADMIN
+  TEACHER
+}
+
+enum TermName {
+  FIRST
+  SECOND
+  THIRD
+}
+
+// NOTE: Better Auth generates its own user/session/account tables.
+// When you add it, merge this model with its `user` table (add `role` there)
+// instead of keeping two separate user tables.
+model User {
+  id        String   @id @default(cuid())
+  name      String
+  email     String   @unique
+  role      Role     @default(TEACHER)
+  createdAt DateTime @default(now())
+
+  assignments TeachingAssignment[]
+  audits      ScoreAudit[]
+}
+
+model AcademicSession {
+  id    String @id @default(cuid())
+  label String @unique // e.g. "2026/2027"
+
+  terms       Term[]
+  enrollments Enrollment[]
+}
+
+model Term {
+  id        String          @id @default(cuid())
+  name      TermName
+  sessionId String
+  session   AcademicSession @relation(fields: [sessionId], references: [id])
+  isCurrent Boolean         @default(false)
+
+  scores  Score[]
+  reports TermReport[]
+
+  @@unique([sessionId, name])
+}
+
+model Class {
+  id    String @id @default(cuid())
+  level String // "JSS1", "JSS2", "JSS3"
+  arm   String @default("") // "A", "B" or empty
+
+  enrollments Enrollment[]
+  assignments TeachingAssignment[]
+
+  @@unique([level, arm])
+}
+
+model Subject {
+  id   String @id @default(cuid())
+  name String @unique
+
+  assignments TeachingAssignment[]
+  scores      Score[]
+}
+
+// Which teacher may enter scores for which subject in which class
+model TeachingAssignment {
+  id        String  @id @default(cuid())
+  teacherId String
+  classId   String
+  subjectId String
+  teacher   User    @relation(fields: [teacherId], references: [id])
+  class     Class   @relation(fields: [classId], references: [id])
+  subject   Subject @relation(fields: [subjectId], references: [id])
+
+  @@unique([teacherId, classId, subjectId])
+}
+
+model Student {
+  id          String   @id @default(cuid())
+  admissionNo String   @unique
+  firstName   String
+  lastName    String
+  otherNames  String?
+  createdAt   DateTime @default(now())
+
+  enrollments Enrollment[]
+}
+
+// A student's place in a class for one academic session
+model Enrollment {
+  id        String          @id @default(cuid())
+  studentId String
+  classId   String
+  sessionId String
+  student   Student         @relation(fields: [studentId], references: [id])
+  class     Class           @relation(fields: [classId], references: [id])
+  session   AcademicSession @relation(fields: [sessionId], references: [id])
+
+  scores  Score[]
+  reports TermReport[]
+
+  @@unique([studentId, sessionId])
+}
+
+// Configurable assessment parts, e.g. "CA 1" (20), "CA 2" (20), "Exam" (60)
+model ScoreComponent {
+  id       String @id @default(cuid())
+  name     String @unique
+  maxScore Int
+  order    Int
+
+  scores Score[]
+}
+
+// RAW score: one row per student, subject, term and component
+model Score {
+  id           String         @id @default(cuid())
+  enrollmentId String
+  subjectId    String
+  termId       String
+  componentId  String
+  value        Decimal        @db.Decimal(5, 2)
+  updatedAt    DateTime       @updatedAt
+  enrollment   Enrollment     @relation(fields: [enrollmentId], references: [id])
+  subject      Subject        @relation(fields: [subjectId], references: [id])
+  term         Term           @relation(fields: [termId], references: [id])
+  component    ScoreComponent @relation(fields: [componentId], references: [id])
+
+  audits ScoreAudit[]
+
+  @@unique([enrollmentId, subjectId, termId, componentId])
+  @@index([termId, subjectId])
+}
+
+// Append-only history of score changes
+model ScoreAudit {
+  id        String   @id @default(cuid())
+  scoreId   String
+  oldValue  Decimal? @db.Decimal(5, 2)
+  newValue  Decimal  @db.Decimal(5, 2)
+  changedBy String
+  changedAt DateTime @default(now())
+  score     Score    @relation(fields: [scoreId], references: [id])
+  user      User     @relation(fields: [changedBy], references: [id])
+
+  @@index([scoreId])
+}
+
+// Grade boundaries, e.g. 70-100 = A (Excellent)
+model GradeBand {
+  id     String @id @default(cuid())
+  minPct Int
+  maxPct Int
+  grade  String
+  remark String
+
+  @@unique([minPct, maxPct])
+}
+
+// Per student, per term: teacher and principal remarks
+model TermReport {
+  id               String     @id @default(cuid())
+  enrollmentId     String
+  termId           String
+  teacherRemark    String?
+  principalRemark  String?
+  enrollment       Enrollment @relation(fields: [enrollmentId], references: [id])
+  term             Term       @relation(fields: [termId], references: [id])
+
+  @@unique([enrollmentId, termId])
+}
